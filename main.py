@@ -219,6 +219,7 @@ def rule_based(text: str) -> tuple[str, float]:
 
 async def hf_classify(text: str) -> tuple[str, float]:
     """Hugging Face classification with robust response parsing."""
+
     if not HF_API_KEY:
         print("HF_API_KEY missing. Using fallback.")
         return rule_based(text)
@@ -232,7 +233,11 @@ async def hf_classify(text: str) -> tuple[str, float]:
             )
 
         if response.status_code != 200:
-            print("HF API error:", response.status_code, response.text[:500])
+            print(
+                "HF API error:",
+                response.status_code,
+                response.text[:500]
+            )
             return rule_based(text)
 
         data = response.json()
@@ -251,7 +256,8 @@ async def hf_classify(text: str) -> tuple[str, float]:
 
         phishing = next(
             (
-                item for item in scores
+                item
+                for item in scores
                 if isinstance(item, dict)
                 and "phish" in str(item.get("label", "")).lower()
             ),
@@ -259,20 +265,34 @@ async def hf_classify(text: str) -> tuple[str, float]:
         )
 
         if phishing is None:
-            print("Phishing label not found in HF response:", str(data)[:500])
+            print(
+                "Phishing label not found in HF response:",
+                str(data)[:500]
+            )
             return rule_based(text)
 
         phish_score = float(phishing["score"])
-        label = "PHISHING" if phish_score > 0.5 else "SAFE"
-        confidence = phish_score if label == "PHISHING" else 1 - phish_score
 
-        print(f"HF classification: {label}, confidence: {confidence:.3f}")
+        label = "PHISHING" if phish_score > 0.5 else "SAFE"
+
+        confidence = (
+            phish_score if label == "PHISHING"
+            else 1 - phish_score
+        )
+
+        print(
+            f"HF classification: {label}, "
+            f"confidence: {confidence:.3f}"
+        )
+
         return label, round(confidence, 3)
 
     except Exception as e:
-        print(f"HF classification failed: {type(e).__name__}: {e}")
+        print(
+            f"HF classification failed: "
+            f"{type(e).__name__}: {e}"
+        )
         return rule_based(text)
-
 
 # ─────────────────────────────────────────────────────────────
 # Gemini Explanation
