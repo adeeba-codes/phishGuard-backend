@@ -175,8 +175,8 @@ def extract_url_features(url: str) -> list[str]:
             flags.append("Very long URL")
         if not full.startswith("https"):
             flags.append("No HTTPS encryption")
-        if any(full.endswith(tld) for tld in SUSPICIOUS_TLDS):
-            flags.append("Suspicious domain extension")
+       if any(hostname.lower().endswith(tld) for tld in SUSPICIOUS_TLDS):
+    flags.append("Suspicious domain extension")
         if re.search(r"(login|verify|secure|account|confirm)", full):
             flags.append("Sensitive keywords detected")
         if "//" in path:
@@ -216,13 +216,15 @@ def rule_based(text: str) -> tuple[str, float]:
     label = "PHISHING" if prob > 0.5 else "SAFE"
     return label, round(prob if label == "PHISHING" else 1 - prob, 3)
 
+
 async def hf_classify(text: str) -> tuple[str, float]:
-    """HuggingFace model classification with fallback"""
+    """Hugging Face classification with robust response parsing."""
     if not HF_API_KEY:
+        print("HF_API_KEY missing. Using fallback.")
         return rule_based(text)
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
                 HF_MODEL_URL,
                 headers={"Authorization": f"Bearer {HF_API_KEY}"},
@@ -230,25 +232,47 @@ async def hf_classify(text: str) -> tuple[str, float]:
             )
 
         if response.status_code != 200:
-            print(f"HF API error: {response.status_code}")
+            print("HF API error:", response.status_code, response.text[:500])
             return rule_based(text)
 
         data = response.json()
-        scores = data[0] if isinstance(data, list) else data.get("scores", [])
 
-        phish_score = next(
-            (x["score"] for x in scores if "PHISH" in x["label"].upper()),
-            0.5,
+        # Handle both flat and nested response formats
+        if isinstance(data, list) and data:
+            scores = data[0] if isinstance(data[0], list) else data
+        elif isinstance(data, dict):
+            scores = data.get("scores", [])
+        else:
+            scores = []
+
+        if not isinstance(scores, list) or not scores:
+            print("Unexpected HF response:", str(data)[:500])
+            return rule_based(text)
+
+        phishing = next(
+            (
+                item for item in scores
+                if isinstance(item, dict)
+                and "phish" in str(item.get("label", "")).lower()
+            ),
+            None,
         )
 
-        label = "PHISHING" if phish_score > 0.5 else "SAFE"
-        conf = phish_score if label == "PHISHING" else 1 - phish_score
+        if phishing is None:
+            print("Phishing label not found in HF response:", str(data)[:500])
+            return rule_based(text)
 
-        return label, round(conf, 3)
+        phish_score = float(phishing["score"])
+        label = "PHISHING" if phish_score > 0.5 else "SAFE"
+        confidence = phish_score if label == "PHISHING" else 1 - phish_score
+
+        print(f"HF classification: {label}, confidence: {confidence:.3f}")
+        return label, round(confidence, 3)
 
     except Exception as e:
-        print(f"HF classification failed: {str(e)}")
+        print(f"HF classification failed: {type(e).__name__}: {e}")
         return rule_based(text)
+
 
 # ─────────────────────────────────────────────────────────────
 # Gemini Explanation
