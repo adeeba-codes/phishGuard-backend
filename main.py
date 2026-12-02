@@ -18,7 +18,7 @@ from pydantic import BaseModel, ValidationError
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-
+import json
 try:
     from google import genai as google_genai
 except Exception:
@@ -218,70 +218,76 @@ def rule_based(text: str) -> tuple[str, float]:
 
 
 async def hf_classify(text: str) -> tuple[str, float]:
-    """Hugging Face classification with robust response parsing."""
+    """Classify phishing content using Gemini."""
 
-    if not HF_API_KEY:
-        print("HF_API_KEY missing. Using fallback.")
+    if not GEMINI_API_KEY or google_genai is None:
+        print("Gemini unavailable. Using fallback.")
         return rule_based(text)
 
+    prompt = f"""
+You are an expert cybersecurity phishing detection system.
+
+Analyze the following content for phishing indicators.
+
+Check for:
+- Impersonation of trusted brands or organizations
+- Suspicious sender addresses and domains
+- Urgent or threatening language
+- Requests for passwords or sensitive information
+- Suspicious links and domain mismatches
+- Social engineering techniques
+
+CONTENT:
+{text}
+
+Return ONLY valid JSON in this exact format:
+{{
+    "label": "PHISHING",
+    "confidence": 0.95
+}}
+
+Rules:
+- label must be PHISHING or SAFE.
+- confidence must be a number between 0 and 1.
+- Be careful not to classify legitimate content as phishing.
+- Treat suspicious links and impersonation as strong warning signs.
+"""
+
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                HF_MODEL_URL,
-                headers={"Authorization": f"Bearer {HF_API_KEY}"},
-                json={"inputs": text},
-            )
-
-        if response.status_code != 200:
-            print(
-                "HF API error:",
-                response.status_code,
-                response.text[:500]
-            )
-            return rule_based(text)
-
-        data = response.json()
-
-        # Handle both flat and nested response formats
-        if isinstance(data, list) and data:
-            scores = data[0] if isinstance(data[0], list) else data
-        elif isinstance(data, dict):
-            scores = data.get("scores", [])
-        else:
-            scores = []
-
-        if not isinstance(scores, list) or not scores:
-            print("Unexpected HF response:", str(data)[:500])
-            return rule_based(text)
-
-        phishing = next(
-            (
-                item
-                for item in scores
-                if isinstance(item, dict)
-                and "phish" in str(item.get("label", "")).lower()
-            ),
-            None,
+        client = google_genai.Client(
+            api_key=GEMINI_API_KEY
         )
 
-        if phishing is None:
-            print(
-                "Phishing label not found in HF response:",
-                str(data)[:500]
-            )
-            return rule_based(text)
-
-        phish_score = float(phishing["score"])
-
-        label = "PHISHING" if phish_score > 0.5 else "SAFE"
-
-        confidence = (
-            phish_score if label == "PHISHING"
-            else 1 - phish_score
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
         )
+
+        if not response or not response.text:
+            raise ValueError("Gemini returned an empty response")
+
+        raw = response.text.strip()
+
+        # Remove Markdown code fences if present
+        if raw.startswith("```"):
+            raw = raw.replace("```json", "", 1)
+            raw = raw.replace("```", "").strip()
+
+        result = json.loads(raw)
+
+        label = str(result.get("label", "")).upper()
+        confidence = float(result.get("confidence", 0))
+
+        if label not in ("PHISHING", "SAFE"):
+            raise ValueError(
+                f"Unexpected classification: {label}"
+            )
+
+        if not 0 <= confidence <= 1:
+            raise ValueError("Invalid confidence value")
 
         print(
-            f"HF classification: {label}, "
+            f"Gemini classification: {label}, "
             f"confidence: {confidence:.3f}"
         )
 
@@ -289,7 +295,7 @@ async def hf_classify(text: str) -> tuple[str, float]:
 
     except Exception as e:
         print(
-            f"HF classification failed: "
+            f"Gemini classification failed: "
             f"{type(e).__name__}: {e}"
         )
         return rule_based(text)
