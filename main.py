@@ -164,6 +164,25 @@ def extract_url_features(url: str) -> list[str]:
     try:
         parsed = urllib.parse.urlparse(url)
         hostname = parsed.hostname or ""
+                # Detect common number-to-letter domain tricks
+        normalized_host = hostname.lower().replace("1", "l").replace("0", "o")
+
+        trusted_brands = {
+            "paypal": "PayPal",
+            "google": "Google",
+            "microsoft": "Microsoft",
+            "amazon": "Amazon",
+            "apple": "Apple",
+        }
+
+        for brand, brand_name in trusted_brands.items():
+            if brand in normalized_host:
+                if (
+                    normalized_host != f"{brand}.com"
+                    and not normalized_host.endswith(f".{brand}.com")
+                ):
+                    flags.append(f"Possible {brand_name} lookalike domain")
+                break
         path = parsed.path or ""
         full = url.lower()
 
@@ -190,7 +209,38 @@ def extract_url_features(url: str) -> list[str]:
 def extract_email_features(text: str, subject: str) -> list[str]:
     flags = []
     combined = (subject + " " + text).lower()
+       # Detect lookalike sender email domains
+    sender_domains = re.findall(
+        r'\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b',
+        text,
+        re.IGNORECASE
+    )
 
+    trusted_brands = {
+        "paypal": "PayPal",
+        "google": "Google",
+        "microsoft": "Microsoft",
+        "amazon": "Amazon",
+        "apple": "Apple",
+    }
+
+    for domain in sender_domains:
+        normalized_domain = (
+            domain.lower()
+            .replace("1", "l")
+            .replace("0", "o")
+        )
+
+        for brand, brand_name in trusted_brands.items():
+            if brand in normalized_domain:
+                if (
+                    normalized_domain != f"{brand}.com"
+                    and not normalized_domain.endswith(f".{brand}.com")
+                ):
+                    flags.append(
+                        f"Possible {brand_name} lookalike sender domain"
+                    )
+                break
     for kw in SUSPICIOUS_EMAIL_KEYWORDS:
         if kw in combined:
             flags.append(f"Suspicious phrase: {kw}")
