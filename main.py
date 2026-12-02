@@ -175,7 +175,7 @@ def extract_url_features(url: str) -> list[str]:
             flags.append("Very long URL")
         if not full.startswith("https"):
             flags.append("No HTTPS encryption")
-       if any(hostname.lower().endswith(tld) for tld in SUSPICIOUS_TLDS):
+        if any(hostname.lower().endswith(tld) for tld in SUSPICIOUS_TLDS):
             flags.append("Suspicious domain extension")
         if re.search(r"(login|verify|secure|account|confirm)", full):
             flags.append("Sensitive keywords detected")
